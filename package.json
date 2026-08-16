@@ -1,0 +1,17 @@
+{
+  "name": "productlens-vit",
+  "version": "1.0.0",
+  "description": "Image analysis for e-commerce — color detection, shape classification, quality assessment, pattern detection, and product tagging.",
+  "type": "module",
+  "main": "src/index.js",
+  "bin": { "productlens-vit": "src/index.js" },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test __tests__/tagger.test.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.1"
+  },
+  "keywords": ["mcp", "image", "product", "color", "shape", "quality", "e-commerce"],
+  "license": "MIT"
+}
