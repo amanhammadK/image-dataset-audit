@@ -1,258 +1,181 @@
-# ProductLens-ViT
+# image-dataset-audit (`img-audit`)
 
-[![MCP](https://img.shields.io/badge/MCP-Compatible-blue)](https://modelcontextprotocol.io)
-[![JavaScript](https://img.shields.io/badge/JavaScript-ES2022-yellow)](https://developer.mozilla.org/en-US/docs/Web/JavaScript)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
+Zero-dependency pure-Python binary image dataset auditor. Parses PNG, JPEG, WebP, GIF, and BMP headers directly from disk without decoding pixel buffers (no Pillow, OpenCV, or native extensions required), inspecting image directories at thousands of files per second.
 
-MCP server for e-commerce image analysis — color detection, shape classification, quality assessment, pattern detection, and product tagging.
+## What It Checks
 
-## Features
-
-- **Color Extraction** — Identifies dominant colors with HSL/RGB/Hex values and percentages
-- **Color Harmony Analysis** — Detects complementary, analogous, triadic, and split-complementary palettes
-- **Shape Detection** — Classifies shapes (circle, rectangle, triangle, ellipse, irregular) using edge detection
-- **Quality Assessment** — Scores images on blur, noise, exposure, and composition
-- **Pattern Detection** — Identifies stripes, dots, and mixed patterns
-- **Composition Analysis** — Rule of thirds, symmetry, and visual balance scoring
-- **Product Tagging** — Auto-generates tags from image metadata and pixel analysis
-- **Similarity Search** — Finds similar products using cosine similarity on feature vectors
-- **Attribute Detection** — Extracts color, pattern, tone, saturation, and text presence
-
-## Tools
-
-| Tool | Description |
-|------|-------------|
-| `analyze_image` | Full image analysis (colors, shapes, quality, patterns, composition) |
-| `generate_tags` | Generate product tags from name/URL/metadata |
-| `extract_colors` | Extract dominant colors from pixel data |
-| `assess_quality` | Assess image quality (blur, noise, exposure, composition) |
-| `detect_shapes` | Detect and classify shapes in pixel data |
-
-## Installation
-
-```bash
-npm install productlens-vit
-```
-
-### From Source
-
-```bash
-git clone https://github.com/your-org/productlens-vit.git
-cd productlens-vit
-npm install
-```
-
-## Usage
-
-### MCP Server Configuration
-
-```json
-{
-  "mcpServers": {
-    "productlens": {
-      "command": "node",
-      "args": ["path/to/productlens-vit/src/index.js"]
-    }
-  }
-}
-```
-
-### Analyze Image
-
-```typescript
-const result = await client.callTool({
-  name: "analyze_image",
-  arguments: {
-    pixels: [[255, 0, 0], [0, 255, 0], [0, 0, 255], ...],
-    width: 800,
-    height: 600
-  }
-});
-
-// Returns comprehensive analysis including colors, shapes, quality, composition
-```
-
-### Generate Product Tags
-
-```typescript
-const result = await client.callTool({
-  name: "generate_tags",
-  arguments: {
-    name: "Blue Wireless Bluetooth Headphones",
-    url: "https://store.com/products/blue-headphones",
-    category: "Electronics"
-  }
-});
-
-// Returns:
-// {
-//   "tags": [
-//     { "tag": "electronics", "confidence": 0.92 },
-//     { "tag": "audio", "confidence": 0.88 },
-//     { "tag": "blue", "confidence": 0.85 },
-//     { "tag": "headphones", "confidence": 0.82 },
-//     { "tag": "wireless", "confidence": 0.78 }
-//   ]
-// }
-```
-
-### Extract Colors
-
-```typescript
-const result = await client.callTool({
-  name: "extract_colors",
-  arguments: {
-    pixels: [[200, 50, 50], [50, 200, 50], [50, 50, 200], ...]
-  }
-});
-
-// Returns dominant colors with RGB, HSL, Hex, and percentage
-```
-
-### Assess Quality
-
-```typescript
-const result = await client.callTool({
-  name: "assess_quality",
-  arguments: {
-    pixels: [...],
-    width: 1920,
-    height: 1080
-  }
-});
-
-// Returns score (0-100), blur detection, noise level, exposure, resolution
-```
+- **Corrupt and truncated files**: validates PNG `IHDR` CRC32 and `IEND` terminator, JPEG `SOF0`/`SOF2` markers and `EOI` (`0xFFD9`), WebP RIFF lengths and `VP8`/`VP8L`/`VP8X` headers, GIF87a/GIF89a logical screen descriptors and `0x3B` trailers, and BMP `BITMAPCOREHEADER`/`BITMAPINFOHEADER` sizes.
+- **Extension / magic-byte mismatches**: detects files whose extension disagrees with leading binary signatures (for example, a PNG saved as `.jpg`).
+- **EXIF and GPS IFD privacy leaks**: parses little-endian (`II`) and big-endian (`MM`) TIFF structures inside JPEG `APP1`, PNG `eXIf`, and WebP `EXIF` chunks, detecting `GPSInfo` IFD (`0x8825`) pointers and decoding embedded latitude/longitude coordinates.
+- **Exact SHA-256 duplicates and cross-split leakage**: groups identical files using a two-phase size-prefilter + streaming SHA-256 pass and flags duplicates crossing inferred `train`, `val`, and `test` splits.
+- **Resolution and aspect-ratio outliers**: flags tiny images, oversized images, and extreme aspect ratios (`max(w/h, h/w)`).
+- **Structured dataset health cards**: emits terminal text, JSON, or Markdown reports with CI-friendly exit codes.
 
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────┐
-│             MCP Client (IDE/Agent)          │
-└──────────────────┬──────────────────────────┘
-                   │
-                   ▼
-┌─────────────────────────────────────────────┐
-│          ProductLens MCP Server             │
-│  ┌─────────────┐  ┌──────────────────────┐  │
-│  │analyze_image │  │   generate_tags      │  │
-│  └──────┬──────┘  └──────────┬───────────┘  │
-│         │                    │              │
-│         ▼                    ▼              │
-│  ┌──────────────────────────────────────┐   │
-│  │         Analysis Engine              │   │
-│  │  ┌──────────┐ ┌───────────────────┐  │   │
-│  │  │  Color   │ │  Shape            │  │   │
-│  │  │ Extractor│ │  Classifier       │  │   │
-│  │  └──────────┘ └───────────────────┘  │   │
-│  │  ┌──────────┐ ┌───────────────────┐  │   │
-│  │  │ Quality  │ │  Pattern          │  │   │
-│  │  │ Assessor │ │  Detector         │  │   │
-│  │  └──────────┘ └───────────────────┘  │   │
-│  │  ┌──────────┐ ┌───────────────────┐  │   │
-│  │  │Product   │ │  Similarity       │  │   │
-│  │  │Tagger    │ │  Search           │  │   │
-│  │  └──────────┘ └───────────────────┘  │   │
-│  └──────────────────────────────────────┘   │
-│  ┌──────────────────────────────────────┐   │
-│  │       Computer Vision Pipeline       │   │
-│  │  • RGB → HSL conversion              │   │
-│  │  • Sobel edge detection              │   │
-│  │  • Laplacian blur detection          │   │
-│  │  • Contour finding                   │   │
-│  │  • Rule of thirds analysis           │   │
-│  └──────────────────────────────────────┘   │
-└─────────────────────────────────────────────┘
+  dataset roots (train/, val/, test/)
+                 |
+                 v
+     +-----------------------+
+     | Directory Walker &    |---> Infer split (train / val / test)
+     | Magic-Byte Sniffer    |---> Detect extension mismatch
+     +-----------------------+
+                 |
+                 v
+     +-----------------------+
+     | Seek-Based Binary     |---> PNG (IHDR CRC, eXIf, IEND)
+     | Header Parsers        |---> JPEG (SOF0/SOF2, APP1 EXIF, EOI)
+     | (No pixel decoding)   |---> WebP (VP8 / VP8L / VP8X / EXIF)
+     |                       |---> GIF (87a/89a, trailer) & BMP (DIB)
+     +-----------------------+
+                 |
+                 v
+     +-----------------------+
+     | Quality & Leakage     |---> Resolution & aspect-ratio checks
+     | Evaluator             |---> TIFF/EXIF GPS IFD leak detector
+     |                       |---> Size-prefiltered SHA-256 dedup
+     +-----------------------+
+                 |
+                 v
+       Text / JSON / Markdown Health Card + Exit Code
 ```
 
-## Color Detection
+## Installation
 
-### Supported Colors
-
-| Color | H Range | S Range | L Range |
-|-------|---------|---------|---------|
-| Red | 340-20° | 40-100 | 20-80 |
-| Orange | 20-45° | 40-100 | 30-80 |
-| Yellow | 45-70° | 40-100 | 40-85 |
-| Green | 70-170° | 25-100 | 20-70 |
-| Blue | 190-260° | 30-100 | 20-75 |
-| Purple | 260-310° | 20-100 | 20-70 |
-| Pink | 310-340° | 30-100 | 50-90 |
-| White | 0-360° | 0-10 | 85-100 |
-| Black | 0-360° | 0-10 | 0-15 |
-| Gray | 0-360° | 0-15 | 20-80 |
-
-### Color Harmony Rules
-
-| Harmony | Angle | Tolerance |
-|---------|-------|-----------|
-| Complementary | 180° | ±30° |
-| Analogous | 30° | ±15° |
-| Triadic | 120° | ±20° |
-| Split-Complementary | 150° | ±25° |
-| Tetradic | 90° | ±20° |
-
-## Shape Detection
-
-### Algorithm
-
-1. **Edge Detection** — Sobel operator computes gradient magnitude
-2. **Contour Finding** — Traces connected edge pixels
-3. **Shape Classification** — Analyzes circularity, aspect ratio, and corner count
-
-### Shape Classification
-
-| Shape | Criteria |
-|-------|----------|
-| Circle | Circularity > 0.85 |
-| Ellipse | Circularity > 0.6 |
-| Triangle | 3 corners detected |
-| Rectangle | 4 corners, aspect ratio ≠ 1 |
-| Square | 4 corners, aspect ratio ≈ 1 |
-| Line | Aspect ratio > 2.5 |
-| Irregular | No clear pattern |
-
-## Quality Assessment
-
-### Scoring System
-
-| Factor | Sharp | Acceptable | Blurry | Blurry |
-|--------|-------|------------|--------|--------|
-| Laplacian Variance | >500 | >100 | >30 | <30 |
-
-| Factor | Clean | Low Noise | Moderate | Noisy |
-|--------|-------|-----------|----------|-------|
-| Neighbor Diff | <3 | <8 | <15 | >15 |
-
-### Quality Score
-
-```
-score = 100
-score -= (blur penalty: 0-30)
-score -= (noise penalty: 0-25)
-score -= (exposure penalty: 0-20)
-```
-
-## Product Categories
-
-| Category | Keywords |
-|----------|----------|
-| Electronics | phone, laptop, tablet, headphone, speaker, camera |
-| Clothing | shirt, pants, dress, jacket, shoe, hat |
-| Home | furniture, lamp, rug, pillow, shelf, table |
-| Sports | ball, racket, bat, glove, helmet, bike |
-| Books | book, novel, textbook, journal, magazine |
-| Food | snack, drink, bottle, can, package |
-| Toys | toy, game, puzzle, figure, lego |
-| Automotive | car, truck, tire, wheel, engine |
-| Beauty | makeup, lipstick, cream, lotion, perfume |
-
-## Testing
+Requires Python 3.10+ with zero third-party runtime dependencies.
 
 ```bash
-npm test
+pip install git+https://github.com/amanhammadK/image-dataset-audit.git
+```
+
+Or run directly from a local checkout:
+
+```bash
+git clone https://github.com/amanhammadK/image-dataset-audit.git
+cd image-dataset-audit
+pip install -e .
+```
+
+## Usage
+
+### 1. Audit a dataset directory
+
+```bash
+img-audit scan ./dataset --min-width 64 --min-height 64 --max-aspect-ratio 3.0 --strict
+```
+
+Sample output:
+
+```text
+Image Dataset Audit Report
+==========================
+Status      : FAIL (critical issues found)
+Targets     : ./dataset
+Files       : 12480 scanned (12474 valid, 1.84 GB)
+Throughput  : 6,412.5 files/sec (1.946s)
+Formats     : JPEG=9810, PNG=2420, WEBP=248, UNKNOWN=2
+Splits      : test=1248, train=9984, val=1248
+Dimensions  : W[16..4032, med 640] x H[16..3024, med 480]
+
+Checks Summary
+--------------
+  Corrupt files          : 2
+  Truncated files        : 4
+  Extension mismatches   : 7
+  Tiny resolution        : 11
+  Oversized resolution   : 0
+  Extreme aspect ratios  : 5
+  EXIF metadata files    : 312
+  EXIF GPS leaks         : 3
+  Duplicate groups       : 14 (29 files)
+  Cross-split leakage    : 4 groups
+
+Findings (36 total)
+--------------
+  [ERROR  ] [truncated] dataset/train/img_0412.jpg: JPEG missing EOI marker (0xFFD9)
+  [ERROR  ] [gps_leak] dataset/val/street_088.jpg: EXIF GPS IFD privacy leak detected (37.774900, -122.419400)
+  [ERROR  ] [split_leakage] dataset/test/sample_901.png: Cross-split duplicate leakage across test, train (2 files, sha256=8f3b21c4a90d)
+```
+
+### 2. Generate a Markdown or JSON dataset health card
+
+```bash
+img-audit scan ./dataset --format markdown --output dataset_health_card.md
+img-audit scan ./dataset --format json --include-records --output audit.json
+```
+
+### 3. Inspect a single file's binary headers and EXIF/GPS metadata
+
+```bash
+img-audit inspect ./dataset/val/street_088.jpg
+```
+
+Sample output:
+
+```text
+File        : dataset/val/street_088.jpg
+Size        : 184.20 KB (188621 bytes)
+Format      : JPEG (SOF0 (baseline))
+Dimensions  : 1280x960 (aspect ratio 1.3333)
+Color       : mode=RGB, channels=3, bit_depth=8
+Split       : val
+SHA-256     : 4c1e9f0ab2c81f...
+EXIF        : present (14 tags, little-endian), device=Apple iPhone 15 Pro
+GPS Leak    : YES (37.774900, -122.419400)
+Issues      :
+  ! [gps_leak] EXIF GPS IFD privacy leak detected (37.774900, -122.419400)
+```
+
+### 4. Check only for cross-split duplicate leakage in CI
+
+```bash
+img-audit duplicates ./dataset --leakage-only --fail-on leakage
+```
+
+## CLI Reference
+
+| Subcommand | Key Flags | Description |
+| --- | --- | --- |
+| `scan <paths...>` | `--format {text,json,markdown,md}`, `-o/--output` | Audit files/directories and output a dataset health card. |
+| | `--min-width`, `--min-height`, `--max-width`, `--max-height` | Resolution bounds in pixels (defaults: 32px minimum). |
+| | `--max-aspect-ratio <float>` | Maximum allowed `max(w/h, h/w)` ratio (default: `4.0`). |
+| | `--no-duplicates`, `--hash-all` | Skip duplicate hashing or force SHA-256 on every file. |
+| | `--flag-exif`, `--all-files`, `--include-records` | Flag all EXIF files, scan all extensions, or include per-file JSON records. |
+| | `--workers <int>` | Parallel worker threads for I/O-bound directories. |
+| | `--fail-on {none,error,warning,any,corrupt,leakage,gps,duplicates}`, `--strict` | Return exit code `1` when matching findings occur (`--strict` maps to `--fail-on error`). |
+| `inspect <file>` | `--format {text,json}`, `--no-hash` | Inspect a single file's binary headers, EXIF/GPS, and SHA-256. |
+| `duplicates <paths...>` | `--leakage-only`, `--format`, `--fail-on {none,leakage,duplicates}` | Report exact duplicate groups and cross-split leakage. |
+
+### Exit Codes
+
+- `0`: Audit completed without triggering `--fail-on` / `--strict`.
+- `1`: Matching findings triggered `--fail-on` / `--strict` (or `inspect` found an error-severity issue).
+- `2`: Invalid CLI arguments or missing target path.
+
+## Python API
+
+```python
+from img_audit import AuditThresholds, audit_paths, format_markdown
+
+report = audit_paths(
+    ["./dataset"],
+    thresholds=AuditThresholds(min_width=64, min_height=64, max_aspect_ratio=4.0),
+    workers=4,
+)
+print(report.summary.to_dict())
+print(format_markdown(report))
+```
+
+## Development and Testing
+
+```bash
+pip install -e ".[dev]"
+ruff format --check src tests
+ruff check src tests
+pytest -q
 ```
 
 ## License
 
-MIT
+MIT License. See [LICENSE](LICENSE).
